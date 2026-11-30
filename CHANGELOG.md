@@ -21,6 +21,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [4.54.0] - 2026-11-10
+
+### Added
+
+- Added `DetermineOS.cmake` and `OS.rc.in` files to record OS details at build time
+
+## [4.53.0] - 2026-11-06
+
+### Changed
+
+- Use explicit `-O3 -Kieee -g` flags instead of `-fast -Kieee -g` for NVHPC Release builds and the build types that inherit its optimization flags.
+- Enable NVHPC floating-point trapping (`-Ktrap=fp`) only in Debug and VectTrap builds, avoiding the observed initialization SIGFPE in optimized GEOSgcm runs with the NVHPC 26.9 next-generation compiler. Release, NoVect, Vect, and Aggressive builds no longer enable trapping by default. The `PGI` compiler alias uses the same flags.
+
+## [4.52.0] - 2026-10-26
+
+### Added
+
+- Add `USE_EXTERNAL_MAPL` option (default `OFF`) to use an external MAPL via `find_package`
+
+### Changed
+
+- Only call `find_package(MAPL)` when `USE_EXTERNAL_MAPL` is `ON`. Previously a MAPL found in the install prefix (e.g., from a prior `make install`) would silently replace the in-model MAPL
+
 ## [4.51.0] - 2026-10-01
 
 ### Changed
