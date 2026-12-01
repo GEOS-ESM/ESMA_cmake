@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Add `${NO_FMA} -fno-tree-vectorize` to `GEOS_Fortran_Release_Flags` in `compiler/flags/GNU_Fortran.cmake` so GNU Release builds pass layout and OpenMP regression tests (avoids FMA contraction and glibc `libmvec` vs scalar `libm` ULP differences in vector tails, GCC PR fortran/118955).
+
 ### Deprecated
 
 ### Removed
