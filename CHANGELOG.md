@@ -11,8 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Only apply the `-Xflang -fno-reformat` Ninja workaround for Flang/NVHPC when CMake is older than 4.5.0, as the Fortran scanner issue (Kitware #28138) is fixed there
-
 ### Deprecated
 
 ### Removed
@@ -20,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 ### Security
+
+## [5.27.0] - 2026-12-01
+
+### Changed
+
+- Only apply the `-Xflang -fno-reformat` Ninja workaround for Flang/NVHPC when CMake is older than 4.5.0, as the Fortran scanner issue (Kitware #28138) is fixed there
+- Add `${NO_FMA} -fno-tree-vectorize` to `GEOS_Fortran_Release_Flags` in `compiler/flags/GNU_Fortran.cmake` so GNU Release builds pass layout and OpenMP regression tests (avoids FMA contraction and glibc `libmvec` vs scalar `libm` ULP differences in vector tails, GCC PR fortran/118955).
 
 ## [5.26.0] - 2026-11-10
 
