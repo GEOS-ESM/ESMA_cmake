@@ -178,7 +178,10 @@ set (GEOS_Fortran_Debug_FPE_Flags "${common_Fortran_fpe_flags}")
 
 # GEOS Release
 # ------------
-set (GEOS_Fortran_Release_Flags "${FOPT3} -march=${GNU_TARGET_ARCH} -mtune=generic -funroll-loops ${DEBINFO}")
+# Disable FMA and tree vectorization so Release passes layout and OpenMP
+# regression tests (avoids glibc libmvec vs scalar libm ULP differences in
+# vector tails, GCC PR fortran/118955).
+set (GEOS_Fortran_Release_Flags "${FOPT3} -march=${GNU_TARGET_ARCH} -mtune=generic -funroll-loops ${NO_FMA} -fno-tree-vectorize ${DEBINFO}")
 set (GEOS_Fortran_Release_FPE_Flags "${common_Fortran_fpe_flags}")
 
 # Create a NoVectorize version for consistency. No difference from Release for GNU
