@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [4.56.0] - 2026-12-02
+
+### Fixed
+
+- Fix NAG Fortran build and runtime issues on macOS (`compiler/flags/NAG_Fortran.cmake`, `esma.cmake`):
+  - Add `MPI_Gather`, `MPI_Isend`, and `MPI_Alltoallv` to `-wmismatch` and `-maxcontin=1000` to `common_Fortran_flags`.
+  - Unset `CMAKE_Fortran_FRAMEWORK_SEARCH_FLAG` and add `-Wc,-ffp-exception-behavior=maytrap` on `APPLE`.
+  - Link a load-time constructor into `OpenMP::OpenMP_Fortran` on `APPLE` to initialize the NAG OpenMP runtime before orphaned `MASTER`/`MASKED` constructs.
+
 ## [4.55.0] - 2026-12-01
 
 ### Changed
