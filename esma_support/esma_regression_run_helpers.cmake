@@ -34,17 +34,167 @@ function(run_geos num_procs case_name expdir)
     set(config_file cap.yaml)
   endif()
 
-  execute_process(
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
-    RESULT_VARIABLE CMD_RESULT
-    WORKING_DIRECTORY ${expdir}
-    COMMAND_ECHO STDOUT
-  )
+  set(mapl_graph_mode "$ENV{GEOS_REGRESSION_GRAPH_MODE}")
+  
+  if(NOT mapl_graph_mode STREQUAL "")
+    if(NOT mapl_graph_mode STREQUAL "registry"
+       AND NOT mapl_graph_mode STREQUAL "graph")
+      message(FATAL_ERROR
+        "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
+    endif()
+  
+    if(NOT config_file STREQUAL "mapl.yaml")
+      message(FATAL_ERROR
+        "GEOS_REGRESSION_GRAPH_MODE requires mapl.yaml in ${expdir}")
+    endif()
+  
+    find_program(MAPL_PYTHON NAMES python3 REQUIRED)
+  
+    execute_process(
+      COMMAND "${MAPL_PYTHON}" -c [=[
+import sys
+from collections.abc import MutableMapping
+from io import StringIO
+from pathlib import Path
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
+
+path = Path(sys.argv[1])
+mode = sys.argv[2]
+
+yaml = YAML()
+yaml.preserve_quotes = True
+with path.open(encoding="utf-8") as stream:
+    config = yaml.load(stream)
+
+if not isinstance(config, MutableMapping):
+    raise ValueError(f"{path}: expected a YAML mapping at the root")
+
+if "mapl" not in config:
+    config["mapl"] = CommentedMap()
+elif not isinstance(config["mapl"], MutableMapping):
+    raise ValueError(f"{path}: mapl must be a YAML mapping")
+
+config["mapl"]["graph_mode"] = mode
+
+output = StringIO()
+yaml.dump(config, output)
+path.write_text(output.getvalue(), encoding="utf-8")
+
+if mode == "graph":
+    pflogger_cfg = config["mapl"].get("pflogger_cfg_file") or config.get("pflogger")
+    if isinstance(pflogger_cfg, str) and pflogger_cfg:
+        log_cfg_path = Path(pflogger_cfg)
+        if not log_cfg_path.is_absolute():
+            log_cfg_path = path.parent / log_cfg_path
+        if log_cfg_path.is_file():
+            with log_cfg_path.open(encoding="utf-8") as stream:
+                log_config = yaml.load(stream)
+            if not isinstance(log_config, MutableMapping):
+                raise ValueError(f"{log_cfg_path}: expected a YAML mapping at the root")
+            if "root" not in log_config:
+                log_config["root"] = CommentedMap()
+            elif not isinstance(log_config["root"], MutableMapping):
+                raise ValueError(f"{log_cfg_path}: root must be a YAML mapping")
+            log_config["root"]["level"] = "WARNING"
+            log_config["root"]["root_level"] = "WARNING"
+            log_output = StringIO()
+            yaml.dump(log_config, log_output)
+            log_cfg_path.write_text(log_output.getvalue(), encoding="utf-8")
+]=] "${expdir}/mapl.yaml" "${mapl_graph_mode}"
+      RESULT_VARIABLE yaml_result
+      ERROR_VARIABLE yaml_error
+    )
+    if(NOT yaml_result STREQUAL "0")
+      message(FATAL_ERROR
+        "Could not set graph mode in ${expdir}/mapl.yaml: ${yaml_error}")
+    endif()
+  
+    message(STATUS "Running ${case_name} with MAPL graph_mode=${mapl_graph_mode}")
+  endif()
+
+
+  if(mapl_graph_mode STREQUAL "graph")
+    execute_process(
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
+      RESULT_VARIABLE CMD_RESULT
+      OUTPUT_VARIABLE GEOS_STDOUT
+      ERROR_VARIABLE GEOS_STDERR
+      ECHO_OUTPUT_VARIABLE
+      ECHO_ERROR_VARIABLE
+      WORKING_DIRECTORY ${expdir}
+      COMMAND_ECHO STDOUT
+    )
+  else()
+    execute_process(
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
+      RESULT_VARIABLE CMD_RESULT
+      WORKING_DIRECTORY ${expdir}
+      COMMAND_ECHO STDOUT
+    )
+  endif()
   if(EXISTS ${expdir}/PET0.ESMF_LogFile)
     execute_process(COMMAND ${CMAKE_COMMAND} -E cat ${expdir}/PET0.ESMF_LogFile)
   endif()
+
+  set(graph_refusals "")
+  if(mapl_graph_mode STREQUAL "graph")
+    set(geos_graph_log "${expdir}/geos_graph_mode.log")
+    file(WRITE "${geos_graph_log}" "${GEOS_STDOUT}\n${GEOS_STDERR}")
+    execute_process(
+      COMMAND "${MAPL_PYTHON}" -c [=[
+import re
+import sys
+from pathlib import Path
+
+REFUSAL_PATTERNS = [
+    re.compile(r"GraphBuilder:\s+no registered extension provider for mismatched characteristic\b"),
+    re.compile(r"GraphBuilder:\s+connection conflict\b"),
+    re.compile(r"GraphBuilder:\s+no ordinary-match export found for unresolved import\b"),
+    re.compile(r"GraphBuilder:\s+\S+\s+step failed with rc=\S+\s+-\s+continuing without graph representation"),
+    re.compile(r"GraphBuilder:\s+wildcard import\b.*\bis unresolved:"),
+    re.compile(r"GraphBuilder:\s+.*\bhas a connection still waiting on a DEFERRED characteristic at freeze\b"),
+    re.compile(r"GraphBuilder:\s+no Transform for mismatched characteristic\b"),
+]
+
+seen = set()
+matches = []
+for arg in sys.argv[1:]:
+    log_path = Path(arg)
+    if not log_path.is_file():
+        continue
+    for raw_line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if any(pat.search(raw_line) for pat in REFUSAL_PATTERNS):
+            idx = raw_line.find("GraphBuilder:")
+            key = raw_line[idx:].strip() if idx != -1 else raw_line.strip()
+            if key not in seen:
+                seen.add(key)
+                matches.append(raw_line.strip())
+
+if matches:
+    sys.stdout.write("\n".join(matches))
+]=] "${geos_graph_log}" "${expdir}/warnings_and_errors.log"
+      RESULT_VARIABLE scan_result
+      OUTPUT_VARIABLE graph_refusals
+      ERROR_VARIABLE scan_error
+    )
+    if(NOT scan_result STREQUAL "0")
+      message(FATAL_ERROR
+        "Could not scan logs for graph refusals in ${expdir}: ${scan_error}")
+    endif()
+  endif()
+
   if(CMD_RESULT)
+    if(graph_refusals)
+      message(FATAL_ERROR
+        "Error running ${case_name} (exit code ${CMD_RESULT}) with MAPL graph_mode=graph; graph refusal warning(s) detected:\n${graph_refusals}")
+    endif()
     message(FATAL_ERROR "Error running ${case_name}")
+  endif()
+  if(graph_refusals)
+    message(FATAL_ERROR
+      "Graph refusal warning(s) detected in ${case_name} with MAPL graph_mode=graph:\n${graph_refusals}")
   endif()
 endfunction()
 
