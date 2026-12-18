@@ -34,17 +34,99 @@ function(run_geos num_procs case_name expdir)
     set(config_file cap.yaml)
   endif()
 
-  execute_process(
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
-    RESULT_VARIABLE CMD_RESULT
-    WORKING_DIRECTORY ${expdir}
-    COMMAND_ECHO STDOUT
-  )
+  set(mapl_graph_mode "$ENV{GEOS_REGRESSION_GRAPH_MODE}")
+  if(mapl_graph_mode STREQUAL "")
+    set(mapl_graph_mode "registry")
+  endif()
+  if(NOT mapl_graph_mode MATCHES "^(registry|graph)$")
+    message(FATAL_ERROR
+      "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
+  endif()
+  if(mapl_graph_mode STREQUAL "graph")
+    file(APPEND ${expdir}/mapl.yaml "\nmapl_graph_mode: graph\n")
+    message(STATUS "Running ${case_name} with MAPL graph_mode=graph")
+  endif()
+
+  if(mapl_graph_mode STREQUAL "graph")
+    execute_process(
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
+      RESULT_VARIABLE CMD_RESULT
+      OUTPUT_VARIABLE GEOS_STDOUT
+      ERROR_VARIABLE GEOS_STDERR
+      ECHO_OUTPUT_VARIABLE
+      ECHO_ERROR_VARIABLE
+      WORKING_DIRECTORY ${expdir}
+      COMMAND_ECHO STDOUT
+    )
+  else()
+    execute_process(
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
+      RESULT_VARIABLE CMD_RESULT
+      WORKING_DIRECTORY ${expdir}
+      COMMAND_ECHO STDOUT
+    )
+  endif()
   if(EXISTS ${expdir}/PET0.ESMF_LogFile)
     execute_process(COMMAND ${CMAKE_COMMAND} -E cat ${expdir}/PET0.ESMF_LogFile)
   endif()
+
+  set(graph_refusals "")
+  if(mapl_graph_mode STREQUAL "graph")
+    set(geos_graph_log "${expdir}/geos_graph_mode.log")
+    file(WRITE "${geos_graph_log}" "${GEOS_STDOUT}\n${GEOS_STDERR}")
+    execute_process(
+      COMMAND "${MAPL_PYTHON}" -c [=[
+import re
+import sys
+from pathlib import Path
+
+REFUSAL_PATTERNS = [
+    re.compile(r"GraphBuilder:\s+no registered extension provider for mismatched characteristic\b"),
+    re.compile(r"GraphBuilder:\s+connection conflict\b"),
+    re.compile(r"GraphBuilder:\s+no ordinary-match export found for unresolved import\b"),
+    re.compile(r"GraphBuilder:\s+\S+\s+step failed with rc=\S+\s+-\s+continuing without graph representation"),
+    re.compile(r"GraphBuilder:\s+wildcard import\b.*\bis unresolved:"),
+    re.compile(r"GraphBuilder:\s+.*\bhas a connection still waiting on a DEFERRED characteristic at freeze\b"),
+    re.compile(r"GraphBuilder:\s+no Transform for mismatched characteristic\b"),
+]
+
+seen = set()
+matches = []
+for arg in sys.argv[1:]:
+    log_path = Path(arg)
+    if not log_path.is_file():
+        continue
+    for raw_line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if any(pat.search(raw_line) for pat in REFUSAL_PATTERNS):
+            idx = raw_line.find("GraphBuilder:")
+            key = raw_line[idx:].strip() if idx != -1 else raw_line.strip()
+            if key not in seen:
+                seen.add(key)
+                matches.append(raw_line.strip())
+
+if matches:
+    sys.stdout.write("\n".join(matches))
+]=] "${geos_graph_log}" "${expdir}/warnings_and_errors.log"
+      RESULT_VARIABLE scan_result
+      OUTPUT_VARIABLE graph_refusals
+      ERROR_VARIABLE scan_error
+    )
+    if(NOT scan_result STREQUAL "0")
+      message(FATAL_ERROR
+        "Could not scan logs for graph refusals in ${expdir}: ${scan_error}")
+    endif()
+  endif()
+
   if(CMD_RESULT)
+    if(graph_refusals)
+      message(FATAL_ERROR
+        "Error running ${case_name} (exit code ${CMD_RESULT}) with MAPL graph_mode=graph; graph refusal warning(s) detected:\n${graph_refusals}")
+    endif()
     message(FATAL_ERROR "Error running ${case_name}")
+  endif()
+  if(graph_refusals)
+    message(FATAL_ERROR
+      "Graph refusal warning(s) detected in ${case_name} with MAPL graph_mode=graph:\n${graph_refusals}")
   endif()
 endfunction()
 
