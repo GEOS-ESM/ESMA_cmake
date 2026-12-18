@@ -35,85 +35,17 @@ function(run_geos num_procs case_name expdir)
   endif()
 
   set(mapl_graph_mode "$ENV{GEOS_REGRESSION_GRAPH_MODE}")
-  
-  if(NOT mapl_graph_mode STREQUAL "")
-    if(NOT mapl_graph_mode STREQUAL "registry"
-       AND NOT mapl_graph_mode STREQUAL "graph")
-      message(FATAL_ERROR
-        "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
-    endif()
-  
-    if(NOT config_file STREQUAL "mapl.yaml")
-      message(FATAL_ERROR
-        "GEOS_REGRESSION_GRAPH_MODE requires mapl.yaml in ${expdir}")
-    endif()
-  
-    find_program(MAPL_PYTHON NAMES python3 REQUIRED)
-  
-    execute_process(
-      COMMAND "${MAPL_PYTHON}" -c [=[
-import sys
-from collections.abc import MutableMapping
-from io import StringIO
-from pathlib import Path
-
-from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedMap
-
-path = Path(sys.argv[1])
-mode = sys.argv[2]
-
-yaml = YAML()
-yaml.preserve_quotes = True
-with path.open(encoding="utf-8") as stream:
-    config = yaml.load(stream)
-
-if not isinstance(config, MutableMapping):
-    raise ValueError(f"{path}: expected a YAML mapping at the root")
-
-if "mapl" not in config:
-    config["mapl"] = CommentedMap()
-elif not isinstance(config["mapl"], MutableMapping):
-    raise ValueError(f"{path}: mapl must be a YAML mapping")
-
-config["mapl"]["graph_mode"] = mode
-
-output = StringIO()
-yaml.dump(config, output)
-path.write_text(output.getvalue(), encoding="utf-8")
-
-if mode == "graph":
-    pflogger_cfg = config["mapl"].get("pflogger_cfg_file") or config.get("pflogger")
-    if isinstance(pflogger_cfg, str) and pflogger_cfg:
-        log_cfg_path = Path(pflogger_cfg)
-        if not log_cfg_path.is_absolute():
-            log_cfg_path = path.parent / log_cfg_path
-        if log_cfg_path.is_file():
-            with log_cfg_path.open(encoding="utf-8") as stream:
-                log_config = yaml.load(stream)
-            if not isinstance(log_config, MutableMapping):
-                raise ValueError(f"{log_cfg_path}: expected a YAML mapping at the root")
-            if "root" not in log_config:
-                log_config["root"] = CommentedMap()
-            elif not isinstance(log_config["root"], MutableMapping):
-                raise ValueError(f"{log_cfg_path}: root must be a YAML mapping")
-            log_config["root"]["level"] = "WARNING"
-            log_config["root"]["root_level"] = "WARNING"
-            log_output = StringIO()
-            yaml.dump(log_config, log_output)
-            log_cfg_path.write_text(log_output.getvalue(), encoding="utf-8")
-]=] "${expdir}/mapl.yaml" "${mapl_graph_mode}"
-      RESULT_VARIABLE yaml_result
-      ERROR_VARIABLE yaml_error
-    )
-    if(NOT yaml_result STREQUAL "0")
-      message(FATAL_ERROR
-        "Could not set graph mode in ${expdir}/mapl.yaml: ${yaml_error}")
-    endif()
-  
-    message(STATUS "Running ${case_name} with MAPL graph_mode=${mapl_graph_mode}")
+  if(mapl_graph_mode STREQUAL "")
+    set(mapl_graph_mode "registry")
   endif()
-
+  if(NOT mapl_graph_mode MATCHES "^(registry|graph)$")
+    message(FATAL_ERROR
+      "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
+  endif()
+  if(mapl_graph_mode STREQUAL "graph")
+    file(APPEND ${expdir}/mapl.yaml "\nmapl_graph_mode: graph\n")
+    message(STATUS "Running ${case_name} with MAPL graph_mode=graph")
+  endif()
 
   if(mapl_graph_mode STREQUAL "graph")
     execute_process(
