@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional env variable `GEOS_REGRESSION_GRAPH_MODE` to choose between registry and graph for ported GCs when running REGRESSION tests.
+
 ### Changed
 
 ### Deprecated
@@ -20,9 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 ## [4.56.0] - 2026-12-02
-
-### Added
-Optional env variable GEOS_REGRESSION_GRAPH_MODE to choose been registry and graph for ported GCs when running REGRESSION tests.
 
 ### Fixed
 

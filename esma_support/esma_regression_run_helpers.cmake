@@ -27,6 +27,43 @@ function(copy_file source destination)
   endif()
 endfunction()
 
+function(check_graph_warnings out_var)
+  set(_patterns
+    "GraphBuilder:[ \t]+no registered extension provider for mismatched characteristic"
+    "GraphBuilder:[ \t]+connection conflict"
+    "GraphBuilder:[ \t]+no ordinary-match export found for unresolved import"
+    "GraphBuilder:[ \t]+[^ \t]+[ \t]+step failed with rc=[^ \t]+[ \t]+-[ \t]+continuing without graph representation"
+    "GraphBuilder:[ \t]+wildcard import.*is unresolved:"
+    "GraphBuilder:[ \t]+.*has a connection still waiting on a DEFERRED characteristic at freeze"
+    "GraphBuilder:[ \t]+no Transform for mismatched characteristic"
+  )
+  list(JOIN _patterns "|" _refusal_regex)
+
+  set(_seen "\n")
+  set(_result "")
+  foreach(_log IN LISTS ARGN)
+    if(NOT EXISTS "${_log}" OR IS_DIRECTORY "${_log}")
+      continue()
+    endif()
+    file(STRINGS "${_log}" _lines REGEX "${_refusal_regex}")
+    foreach(_line IN LISTS _lines)
+      string(STRIP "${_line}" _line)
+      string(REGEX REPLACE "^.*(GraphBuilder:)" "\\1" _key "${_line}")
+      string(FIND "${_seen}" "\n${_key}\n" _pos)
+      if(_pos EQUAL -1)
+        string(APPEND _seen "${_key}\n")
+        if(_result)
+          string(APPEND _result "\n${_line}")
+        else()
+          set(_result "${_line}")
+        endif()
+      endif()
+    endforeach()
+  endforeach()
+
+  set(${out_var} "${_result}" PARENT_SCOPE)
+endfunction()
+
 function(run_geos num_procs case_name expdir)
   if(EXISTS ${expdir}/mapl.yaml)
     set(config_file mapl.yaml)
@@ -74,47 +111,7 @@ function(run_geos num_procs case_name expdir)
   if(mapl_graph_mode STREQUAL "graph")
     set(geos_graph_log "${expdir}/geos_graph_mode.log")
     file(WRITE "${geos_graph_log}" "${GEOS_STDOUT}\n${GEOS_STDERR}")
-    execute_process(
-      COMMAND "${MAPL_PYTHON}" -c [=[
-import re
-import sys
-from pathlib import Path
-
-REFUSAL_PATTERNS = [
-    re.compile(r"GraphBuilder:\s+no registered extension provider for mismatched characteristic\b"),
-    re.compile(r"GraphBuilder:\s+connection conflict\b"),
-    re.compile(r"GraphBuilder:\s+no ordinary-match export found for unresolved import\b"),
-    re.compile(r"GraphBuilder:\s+\S+\s+step failed with rc=\S+\s+-\s+continuing without graph representation"),
-    re.compile(r"GraphBuilder:\s+wildcard import\b.*\bis unresolved:"),
-    re.compile(r"GraphBuilder:\s+.*\bhas a connection still waiting on a DEFERRED characteristic at freeze\b"),
-    re.compile(r"GraphBuilder:\s+no Transform for mismatched characteristic\b"),
-]
-
-seen = set()
-matches = []
-for arg in sys.argv[1:]:
-    log_path = Path(arg)
-    if not log_path.is_file():
-        continue
-    for raw_line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if any(pat.search(raw_line) for pat in REFUSAL_PATTERNS):
-            idx = raw_line.find("GraphBuilder:")
-            key = raw_line[idx:].strip() if idx != -1 else raw_line.strip()
-            if key not in seen:
-                seen.add(key)
-                matches.append(raw_line.strip())
-
-if matches:
-    sys.stdout.write("\n".join(matches))
-]=] "${geos_graph_log}" "${expdir}/warnings_and_errors.log"
-      RESULT_VARIABLE scan_result
-      OUTPUT_VARIABLE graph_refusals
-      ERROR_VARIABLE scan_error
-    )
-    if(NOT scan_result STREQUAL "0")
-      message(FATAL_ERROR
-        "Could not scan logs for graph refusals in ${expdir}: ${scan_error}")
-    endif()
+    check_graph_warnings(graph_refusals "${geos_graph_log}" "${expdir}/warnings_and_errors.log")
   endif()
 
   if(CMD_RESULT)
