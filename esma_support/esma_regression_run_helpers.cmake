@@ -28,6 +28,7 @@ function(copy_file source destination)
 endfunction()
 
 function(check_graph_warnings out_var)
+  # Avoid literal ';' in patterns (CMake list separator; escape as '\;' if ever needed)
   set(_patterns
     "GraphBuilder:[ \t]+no registered extension provider for mismatched characteristic"
     "GraphBuilder:[ \t]+connection conflict"
@@ -39,6 +40,7 @@ function(check_graph_warnings out_var)
   )
   list(JOIN _patterns "|" _refusal_regex)
 
+  # Use newline-delimited strings instead of CMake lists so log lines containing ';' are not split
   set(_seen "\n")
   set(_result "")
   foreach(_log IN LISTS ARGN)
