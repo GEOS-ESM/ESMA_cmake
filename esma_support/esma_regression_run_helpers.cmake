@@ -27,6 +27,155 @@ function(copy_file source destination)
   endif()
 endfunction()
 
+# Helper for check_graph_warning: sets <out_var> to <text> with every NUL byte
+# replaced by <placeholder>. Regex matching only sees text up to the first NUL,
+# which locates it; string(LENGTH/SUBSTRING/FIND) are NUL-safe. Text containing
+# NULs is halved recursively so the cost stays close to linear in its size.
+# Complete lines that cannot hold "GraphBuilder:" (required by every refusal
+# pattern) are collapsed to a single newline to avoid per-NUL work on them;
+# partial lines at the edges are kept since they may continue elsewhere.
+function(_check_graph_warning_replace_nul out_var text placeholder)
+  string(LENGTH "${text}" _len)
+  string(REGEX MATCH "^.*" _prefix "${text}")
+  string(LENGTH "${_prefix}" _prefix_len)
+  if(_prefix_len EQUAL _len)
+    set(${out_var} "${text}" PARENT_SCOPE)
+    return()
+  endif()
+
+  string(FIND "${text}" "GraphBuilder:" _gb_pos)
+  string(FIND "${text}" "\n" _first_nl)
+  if(_gb_pos EQUAL -1 AND NOT _first_nl EQUAL -1)
+    string(FIND "${text}" "\n" _last_nl REVERSE)
+    string(SUBSTRING "${text}" 0 ${_first_nl} _head)
+    math(EXPR _tail_start "${_last_nl} + 1")
+    string(SUBSTRING "${text}" ${_tail_start} -1 _tail)
+    _check_graph_warning_replace_nul(_head "${_head}" "${placeholder}")
+    _check_graph_warning_replace_nul(_tail "${_tail}" "${placeholder}")
+    set(${out_var} "${_head}\n${_tail}" PARENT_SCOPE)
+    return()
+  endif()
+
+  if(_len GREATER 256)
+    math(EXPR _half "${_len} / 2")
+    string(SUBSTRING "${text}" 0 ${_half} _first)
+    string(SUBSTRING "${text}" ${_half} -1 _second)
+    _check_graph_warning_replace_nul(_first "${_first}" "${placeholder}")
+    _check_graph_warning_replace_nul(_second "${_second}" "${placeholder}")
+    set(${out_var} "${_first}${_second}" PARENT_SCOPE)
+    return()
+  endif()
+
+  set(_result "")
+  while(NOT _prefix_len EQUAL _len)
+    string(APPEND _result "${_prefix}${placeholder}")
+    math(EXPR _next "${_prefix_len} + 1")
+    string(SUBSTRING "${text}" ${_next} -1 text)
+    string(LENGTH "${text}" _len)
+    string(REGEX MATCH "^.*" _prefix "${text}")
+    string(LENGTH "${_prefix}" _prefix_len)
+  endwhile()
+  string(APPEND _result "${text}")
+  set(${out_var} "${_result}" PARENT_SCOPE)
+endfunction()
+
+# check_graph_warning(<out_var> <log_file> [<log_file> ...])
+# Scans the given log files for MAPL GraphBuilder refusal warnings and sets
+# <out_var> in the caller's scope to the unique matching lines (stripped),
+# joined with newlines. Missing files are skipped. Duplicates are detected on
+# the text starting at "GraphBuilder:".
+function(check_graph_warning out_var)
+  # Whitespace (Python \s, ASCII) and non-word (not Python \w) classes.
+  string(ASCII 9 10 11 12 13 28 29 30 31 32 _ws)
+  set(_nw "[^A-Za-z0-9_]")
+  set(_s "[${_ws}]")
+  set(_S "[^${_ws}]")
+
+  set(_patterns
+    "GraphBuilder:${_s}+no registered extension provider for mismatched characteristic(${_nw}|$)"
+    "GraphBuilder:${_s}+connection conflict(${_nw}|$)"
+    "GraphBuilder:${_s}+no ordinary-match export found for unresolved import(${_nw}|$)"
+    "GraphBuilder:${_s}+${_S}+${_s}+step failed with rc=${_S}+${_s}+-${_s}+continuing without graph representation"
+    "GraphBuilder:${_s}+wildcard import${_nw}(.*${_nw})?is unresolved:"
+    "GraphBuilder:${_s}+(.*${_nw})?has a connection still waiting on a DEFERRED characteristic at freeze(${_nw}|$)"
+    "GraphBuilder:${_s}+no Transform for mismatched characteristic(${_nw}|$)"
+  )
+
+  # Placeholders so that ';', '[', ']' and '\' in log text don't disturb list
+  # handling, plus one standing in for NUL bytes.
+  string(ASCII 1 _semi_ph)
+  string(ASCII 2 _lbr_ph)
+  string(ASCII 3 _rbr_ph)
+  string(ASCII 4 _nul_ph)
+  string(ASCII 5 _bsl_ph)
+  # Additional line separators recognized by Python's str.splitlines().
+  string(ASCII 11 12 28 29 30 _extra_seps)
+
+  set(_seen_keys "")
+  set(_matches "")
+  set(_have_match FALSE)
+  foreach(_log_path IN LISTS ARGN)
+    if(NOT EXISTS "${_log_path}" OR IS_DIRECTORY "${_log_path}")
+      continue()
+    endif()
+    # Most CMake string commands stop at NUL bytes, so replace each NUL with a
+    # placeholder (like NUL, neither whitespace nor a word character).
+    file(READ "${_log_path}" _content)
+    _check_graph_warning_replace_nul(_content "${_content}" "${_nul_ph}")
+
+    string(REPLACE "\\" "${_bsl_ph}" _content "${_content}")
+    string(REPLACE ";" "${_semi_ph}" _content "${_content}")
+    string(REPLACE "[" "${_lbr_ph}" _content "${_content}")
+    string(REPLACE "]" "${_rbr_ph}" _content "${_content}")
+    string(REPLACE "\r\n" "\n" _content "${_content}")
+    string(REPLACE "\r" "\n" _content "${_content}")
+    string(REGEX REPLACE "[${_extra_seps}]" "\n" _content "${_content}")
+    string(REPLACE "\n" ";" _lines "${_content}")
+
+    foreach(_encoded_line IN LISTS _lines)
+      # Every pattern requires "GraphBuilder:"; skip other lines cheaply.
+      string(FIND "${_encoded_line}" "GraphBuilder:" _idx)
+      if(_idx EQUAL -1)
+        continue()
+      endif()
+      string(REPLACE "${_semi_ph}" ";" _line "${_encoded_line}")
+      string(REPLACE "${_lbr_ph}" "[" _line "${_line}")
+      string(REPLACE "${_rbr_ph}" "]" _line "${_line}")
+      string(REPLACE "${_bsl_ph}" "\\" _line "${_line}")
+
+      set(_is_refusal FALSE)
+      foreach(_pattern IN LISTS _patterns)
+        if(_line MATCHES "${_pattern}")
+          set(_is_refusal TRUE)
+          break()
+        endif()
+      endforeach()
+      if(NOT _is_refusal)
+        continue()
+      endif()
+
+      # Strip with Python's (ASCII) whitespace set, wider than string(STRIP).
+      string(SUBSTRING "${_encoded_line}" ${_idx} -1 _key)
+      string(REGEX REPLACE "${_s}+$" "" _key "${_key}")
+      list(FIND _seen_keys "${_key}" _seen_idx)
+      if(_seen_idx EQUAL -1)
+        list(APPEND _seen_keys "${_key}")
+        string(REGEX REPLACE "^${_s}+" "" _stripped_line "${_line}")
+        string(REGEX REPLACE "${_s}+$" "" _stripped_line "${_stripped_line}")
+        string(REPLACE "${_nul_ph}" "" _stripped_line "${_stripped_line}")
+        if(NOT _have_match)
+          set(_matches "${_stripped_line}")
+          set(_have_match TRUE)
+        else()
+          string(APPEND _matches "\n${_stripped_line}")
+        endif()
+      endif()
+    endforeach()
+  endforeach()
+
+  set(${out_var} "${_matches}" PARENT_SCOPE)
+endfunction()
+
 function(run_geos num_procs case_name expdir)
   if(EXISTS ${expdir}/mapl.yaml)
     set(config_file mapl.yaml)
@@ -34,17 +183,50 @@ function(run_geos num_procs case_name expdir)
     set(config_file cap.yaml)
   endif()
 
+  set(mapl_graph_mode "$ENV{GEOS_REGRESSION_GRAPH_MODE}")
+  if(mapl_graph_mode STREQUAL "")
+    set(mapl_graph_mode "registry")
+  endif()
+  if(NOT mapl_graph_mode MATCHES "^(registry|graph)$")
+    message(FATAL_ERROR
+      "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
+  endif()
+  if(mapl_graph_mode STREQUAL "graph")
+    file(APPEND ${expdir}/mapl.yaml "\nmapl_graph_mode: graph\n")
+    message(STATUS "Running ${case_name} with MAPL graph_mode=graph")
+  endif()
+
   execute_process(
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
     RESULT_VARIABLE CMD_RESULT
+    OUTPUT_VARIABLE GEOS_STDOUT
+    ERROR_VARIABLE GEOS_STDERR
+    ECHO_OUTPUT_VARIABLE
+    ECHO_ERROR_VARIABLE
     WORKING_DIRECTORY ${expdir}
     COMMAND_ECHO STDOUT
   )
   if(EXISTS ${expdir}/PET0.ESMF_LogFile)
     execute_process(COMMAND ${CMAKE_COMMAND} -E cat ${expdir}/PET0.ESMF_LogFile)
   endif()
+
+  set(graph_refusals "")
+  if(mapl_graph_mode STREQUAL "graph")
+    set(geos_graph_log "${expdir}/geos_graph_mode.log")
+    file(WRITE "${geos_graph_log}" "${GEOS_STDOUT}\n${GEOS_STDERR}")
+    check_graph_warning(graph_refusals "${geos_graph_log}" "${expdir}/warnings_and_errors.log")
+  endif()
+
   if(CMD_RESULT)
+    if(graph_refusals)
+      message(FATAL_ERROR
+        "Error running ${case_name} (exit code ${CMD_RESULT}) with MAPL graph_mode=graph; graph refusal warning(s) detected:\n${graph_refusals}")
+    endif()
     message(FATAL_ERROR "Error running ${case_name}")
+  endif()
+  if(graph_refusals)
+    message(FATAL_ERROR
+      "Graph refusal warning(s) detected in ${case_name} with MAPL graph_mode=graph:\n${graph_refusals}")
   endif()
 endfunction()
 
