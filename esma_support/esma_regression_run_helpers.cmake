@@ -79,30 +79,25 @@ function(run_geos num_procs case_name expdir)
     message(FATAL_ERROR
       "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
   endif()
+  set(_capture_args "")
   if(mapl_graph_mode STREQUAL "graph")
     file(APPEND ${expdir}/mapl.yaml "\nmapl_graph_mode: graph\n")
     message(STATUS "Running ${case_name} with MAPL graph_mode=graph")
-  endif()
-
-  if(mapl_graph_mode STREQUAL "graph")
-    execute_process(
-      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
-      RESULT_VARIABLE CMD_RESULT
+    set(_capture_args
       OUTPUT_VARIABLE GEOS_STDOUT
       ERROR_VARIABLE GEOS_STDERR
       ECHO_OUTPUT_VARIABLE
       ECHO_ERROR_VARIABLE
-      WORKING_DIRECTORY ${expdir}
-      COMMAND_ECHO STDOUT
-    )
-  else()
-    execute_process(
-      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
-      RESULT_VARIABLE CMD_RESULT
-      WORKING_DIRECTORY ${expdir}
-      COMMAND_ECHO STDOUT
     )
   endif()
+
+  execute_process(
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${num_procs} ${MPIEXEC_PREFLAGS} ${MY_BINARY_DIR}/GEOS.x ${config_file}
+    RESULT_VARIABLE CMD_RESULT
+    ${_capture_args}
+    WORKING_DIRECTORY ${expdir}
+    COMMAND_ECHO STDOUT
+  )
   if(EXISTS ${expdir}/PET0.ESMF_LogFile)
     execute_process(COMMAND ${CMAKE_COMMAND} -E cat ${expdir}/PET0.ESMF_LogFile)
   endif()
