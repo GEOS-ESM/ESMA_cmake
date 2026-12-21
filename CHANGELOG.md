@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add optional environment variable `GEOS_REGRESSION_GRAPH_MODE` to choose between `registry` and `graph` for ported GCs when running regression tests (`esma_support/esma_regression_run_helpers.cmake`).
-
 ### Changed
 
 ### Deprecated
@@ -20,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 ### Security
+
+## [5.29.0] - 2026-12-21
+
+### Added
+
+- Add optional environment variable `GEOS_REGRESSION_GRAPH_MODE` to choose between `registry` and `graph` for ported GCs when running regression tests (`esma_support/esma_regression_run_helpers.cmake`).
 
 ## [5.28.0] - 2026-12-02
 
