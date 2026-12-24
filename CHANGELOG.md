@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.57.0] - 2026-12-21
 
+### Fixed
+
+- Prior PR 621 was incorrectly setting "mapl_graph_mode: graph" as a flat line in mapl.yaml. The correct way is to actually add this setting to the "mapl:" section because MAPL only reads "graph_mode: graph" inside that section. Also note the key is "graph_mode" and not "mapl_graph_mode". This is set once at startup in the config file.
+
 ### Added
 
 - Add optional environment variable `GEOS_REGRESSION_GRAPH_MODE` to choose between `registry` and `graph` for ported GCs when running regression tests (`esma_support/esma_regression_run_helpers.cmake`).
