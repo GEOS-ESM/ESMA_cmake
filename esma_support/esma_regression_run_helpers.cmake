@@ -192,7 +192,22 @@ function(run_geos num_procs case_name expdir)
       "Invalid GEOS_REGRESSION_GRAPH_MODE '${mapl_graph_mode}': expected registry or graph")
   endif()
   if(mapl_graph_mode STREQUAL "graph")
-    file(APPEND ${expdir}/mapl.yaml "\nmapl_graph_mode: graph\n")
+    # MAPL reads the mode from `graph_mode:` under the top-level `mapl:` section.
+    file(READ ${expdir}/${config_file} mapl_text)
+    if(NOT mapl_text MATCHES "(^|\n)[ \t]+graph_mode:")
+      if(mapl_text MATCHES "(^|\n)mapl:[ \t]*(#[^\n]*)?\n")
+        # Indent like the first entry already under `mapl:` (skipping blank
+        # and comment lines); 2 spaces if the section is empty.
+        set(mapl_indent "  ")
+        if(mapl_text MATCHES "(^|\n)mapl:[ \t]*(#[^\n]*)?\n(([ \t]*(#[^\n]*)?\n)*)( +)[^ \t\n#]")
+          set(mapl_indent "${CMAKE_MATCH_6}")
+        endif()
+        string(REGEX REPLACE "(^|\n)(mapl:[ \t]*(#[^\n]*)?)\n" "\\1\\2\n${mapl_indent}graph_mode: graph\n" mapl_text "${mapl_text}")
+      else()
+        string(APPEND mapl_text "\nmapl:\n  graph_mode: graph\n")
+      endif()
+      file(WRITE ${expdir}/${config_file} "${mapl_text}")
+    endif()
     message(STATUS "Running ${case_name} with MAPL graph_mode=graph")
   endif()
 

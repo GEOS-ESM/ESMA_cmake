@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [4.57.1] - 2026-12-24
+
+### Fixed
+
+- Prior PR 621 was incorrectly setting "mapl_graph_mode: graph" as a flat line in mapl.yaml. The correct way is to actually add this setting to the "mapl:" section because MAPL only reads "graph_mode: graph" inside that section. Also note the key is "graph_mode" and not "mapl_graph_mode". This is set once at startup in the config file.
+
 ## [4.57.0] - 2026-12-21
 
 ### Added
