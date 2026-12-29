@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [5.30.0] - 2026-12-29
+
+### Changed
+
+- In `compare_results` (`esma_support/esma_regression_run_helpers.cmake`), ignore `nccmp` `long_name` attribute differences when the baseline value is `"unknown"`, while still failing on any other difference or error (#629).
+
 ## [5.29.1] - 2026-12-24
 
 ### Fixed
